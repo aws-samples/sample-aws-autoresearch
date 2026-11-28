@@ -56,11 +56,21 @@ def test_install_fetches_installs_links_and_places_the_skill(tmp_path, monkeypat
 
 
 def test_costs_come_from_the_extensions_own_ledger():
-    out = json.dumps({"user": "ar-demo", "items": [], "finalUsd": 1.25, "activeUsd": 0.5})
-    assert ext.read_costs(DOC, {}, run=lambda argv, **kw: done(0, "signing in...\n" + out)) == (1.25, 0.5)
-    assert ext.read_costs(DOC, {}, run=lambda argv, **kw: done(1, "401")) is None
-    assert ext.read_costs(DOC, {}, run=lambda argv, **kw: done(0, "not json")) is None
-    assert ext.read_costs({"name": "x"}, {}) is None
+    import pytest
+
+    items = [{"kind": "run", "id": f"r{i}", "final": True, "costUsd": 0.3, "estimateUsd": 0.68} for i in range(200)]
+    out = json.dumps({"user": "ar-demo", "items": items, "finalUsd": 60.0, "activeUsd": 0.5}, indent=1)
+    assert len(out) > 2000                                       # a real project's ledger: longer than any log tail
+    seen = []
+    run = lambda argv, **kw: seen.append(argv[-1]) or done(0, "signing in...\n" + out)  # noqa: E731
+    assert ext.read_costs(DOC, {}, run=run) == (60.0, 0.5)
+    since = {**DOC, "cost": {**DOC["cost"], "since_arg": "--since"}}
+    ext.read_costs(since, {}, since="2026-11-28T07:33:51+00:00", run=run)
+    assert seen[-1] == "rs costs --json --since 2026-11-28T07:33:51+00:00"
+    with pytest.raises(ValueError, match="exited 1"):
+        ext.read_costs(DOC, {}, run=lambda argv, **kw: done(1, "401"))
+    with pytest.raises(ValueError, match="no ledger"):
+        ext.read_costs(DOC, {}, run=lambda argv, **kw: done(0, "not json"))
 
 
 def test_the_poller_reports_each_metered_extension(monkeypatch):
@@ -71,13 +81,19 @@ def test_the_poller_reports_each_metered_extension(monkeypatch):
             sent.append(payload)
             return {"ok": True, "budget_hard_stop": ["robots-sim: disable-user ar-demo"]}
 
-    monkeypatch.setattr(ext, "read_costs", lambda doc, env, run=None: (2.0, 0.75))
+    monkeypatch.setattr(ext, "read_costs", lambda doc, env, since=None, run=None: (2.0, 0.75))
     logs = []
     p = ext.CostPoller(Client(), "demo", {"robots-sim": (DOC, {})}, log=logs.append)
     assert p.poll() == {"robots-sim": 2.75}
     assert sent == [{"action": "meter_extension", "project_id": "demo", "extension": "robots-sim",
                      "final_usd": "2.000000", "active_usd": "0.750000"}]
     assert "budget reached" in logs[0]
+    # a ledger that cannot be read is said once, not on every poll
+    def broken(doc, env, since=None, run=None):
+        raise ValueError("`rs costs --json` exited 1: 401")
+    monkeypatch.setattr(ext, "read_costs", broken)
+    p.poll(); p.poll()
+    assert sum("cannot read its costs" in m for m in logs) == 1
 
 
 def test_command_hooks_run_and_credential_hooks_are_left_to_the_platform():

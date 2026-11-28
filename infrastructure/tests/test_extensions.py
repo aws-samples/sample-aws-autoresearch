@@ -68,6 +68,10 @@ def test_a_project_gets_its_own_user_and_loses_it(aws):
     assert rec["password_param"] == "/auto-research/projects/pickorange/ext/robots-sim/password" and len(pw) == 32
     groups = aws["idp"].admin_list_groups_for_user(UserPoolId=aws["pool"], Username="ar-pickorange")["Groups"]
     assert [g["GroupName"] for g in groups] == ["automation"]
+    # a project created again under the same name gets another user (its own ledger in the external system)
+    again = ar_extensions.provision(boto3.session.Session(), "pickorange", aws["doc"], ssm=aws["ssm"],
+                                    instance=ar_extensions.instance_suffix("2026-11-28T07:33:51+00:00"))
+    assert again["identity"].startswith("ar-pickorange-") and len(again["identity"]) == len("ar-pickorange-") + 6
     # re-provisioning the same project resets the password and keeps one user
     rec2 = ar_extensions.provision(boto3.session.Session(), "pickorange", aws["doc"], ssm=aws["ssm"])
     assert rec2["status"] == "ok"

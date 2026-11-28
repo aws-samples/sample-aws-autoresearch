@@ -38,6 +38,7 @@ class Project(BaseModel):
     researcher_cost_usd: str = "0"
     worker_cost_usd: str = "0"
     extension_cost_usd: str = "0"        # domain extensions' calls (agent_api meter_extension)
+    created_at: str = ""
     extensions: dict = {}                # {name: {status, identity, username, password_param, ...}} (no secrets)
     worker_hourly_usd: str = ""
     model: str = ""

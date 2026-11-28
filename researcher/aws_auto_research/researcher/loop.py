@@ -175,7 +175,8 @@ def loop() -> None:
     print(f"Research loop started | project={s.project_id} | model={env.get('CLAUDE_MODEL', '')}")
     # domain extensions' own ledgers count in the spend: polled in the background (a research step can
     # wait an hour on an external job) and once before every budget check
-    poller = _ext.CostPoller(client, s.project_id, _ext.loop_extensions(client.get_project(s.project_id)))
+    first = client.get_project(s.project_id)
+    poller = _ext.CostPoller(client, s.project_id, _ext.loop_extensions(first), since=getattr(first, "created_at", None))
     poller.start()
     done_reason = None  # set only when research COMPLETES (budget/patience); stays None on a manual Stop
     project = None

@@ -83,53 +83,67 @@ def install(name: str, bucket: str, region: str, home: str, user: str, log: Call
     return doc
 
 
-def run_command(cmd: str, env: dict[str, str], timeout_s: float = 120, run=subprocess.run) -> tuple[int, str]:
-    """Run a command hook (as the caller) with the extension's environment; (exit code, output tail)."""
+def run_command(cmd: str, env: dict[str, str], timeout_s: float = 120, run=subprocess.run) -> tuple[int, str, str]:
+    """Run a command hook (as the caller) with the extension's environment: (exit code, stdout, stderr)."""
     try:
         r = run(["bash", "-lc", cmd], env={**os.environ, **env}, capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout_s:.0f} s"
-    return r.returncode, ((r.stdout or "") + (r.stderr or ""))[-2000:]
+        return 124, "", f"timed out after {timeout_s:.0f} s"
+    return r.returncode, r.stdout or "", r.stderr or ""
 
 
 def hook(doc: dict, event: str, env: dict[str, str], log: Callable[[str], None], run=subprocess.run) -> None:
     cmd = str((doc.get("hooks") or {}).get(event) or "")
     if not cmd or cmd in BUILTIN_HOOKS:
         return
-    rc, out = run_command(cmd, env, run=run)
-    log(f"[ext] {doc['name']}: {event} hook `{cmd}` exited {rc}" + (f": {out.strip()[-300:]}" if rc else ""))
+    rc, out, err = run_command(cmd, env, run=run)
+    tail = (out + err).strip()[-300:]
+    log(f"[ext] {doc['name']}: {event} hook `{cmd}` exited {rc}" + (f": {tail}" if rc else ""))
 
 
-def read_costs(doc: dict, env: dict[str, str], run=subprocess.run) -> tuple[float, float] | None:
-    """(finished USD, running USD) from the extension's own ledger, or None when it cannot be read."""
+def read_costs(doc: dict, env: dict[str, str], since: str | None = None, run=subprocess.run) -> tuple[float, float]:
+    """(finished USD, running USD) from the extension's own ledger, counting only calls made since ``since`` (the
+    project's creation: a re-created project of the same name must not inherit its predecessor's calls). Raises
+    ValueError with the reason when the ledger cannot be read."""
     cost = doc.get("cost") or {}
     if not cost.get("command"):
-        return None
-    rc, out = run_command(str(cost["command"]), env, timeout_s=90, run=run)
+        raise ValueError("no cost command")
+    cmd = str(cost["command"])
+    if since and cost.get("since_arg"):
+        cmd += f" {cost['since_arg']} {shlex.quote(since)}"
+    rc, out, err = run_command(cmd, env, timeout_s=90, run=run)
     if rc != 0:
-        return None
+        raise ValueError(f"`{cmd}` exited {rc}: {(err or out).strip()[-300:]}")
     try:
         d = json.loads(out[out.index("{"):])
         return float(d.get(cost.get("final_field", "finalUsd")) or 0), float(d.get(cost.get("active_field", "activeUsd")) or 0)
-    except (ValueError, TypeError):
-        return None
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"`{cmd}` printed no ledger ({e}): {out.strip()[:200]}") from e
 
 
 class CostPoller:
     """Polls every metered extension's ledger and meters it into the project (agent_api meter_extension)."""
 
     def __init__(self, client, project_id: str, exts: dict[str, tuple[dict, dict[str, str]]],
-                 log: Callable[[str], None] = print, interval_s: float = POLL_S) -> None:
+                 log: Callable[[str], None] = print, interval_s: float = POLL_S, since: str | None = None) -> None:
         self.client, self.project_id, self.exts, self.log, self.interval_s = client, project_id, exts, log, interval_s
+        self.since = since
+        self._failing: dict[str, str] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def poll(self) -> dict[str, float]:
         seen = {}
         for name, (doc, env) in self.exts.items():
-            costs = read_costs(doc, env)
-            if costs is None:
+            try:
+                costs = read_costs(doc, env, self.since)
+            except ValueError as e:
+                if self._failing.get(name) != str(e):            # say it once per distinct failure, not every poll
+                    self.log(f"[ext] {name}: cannot read its costs: {e}")
+                self._failing[name] = str(e)
                 continue
+            if self._failing.pop(name, None):
+                self.log(f"[ext] {name}: costs readable again")
             r = self.client.invoke_raw({"action": "meter_extension", "project_id": self.project_id, "extension": name,
                                         "final_usd": f"{costs[0]:.6f}", "active_usd": f"{costs[1]:.6f}"})
             if not r.get("ok"):

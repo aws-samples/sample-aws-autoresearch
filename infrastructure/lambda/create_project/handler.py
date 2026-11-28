@@ -452,9 +452,11 @@ def _provision(project_id):
         project_key_name, ssh_key_param = _create_project_key(project_id)
         agent_token = _create_agent_token(project_id)
         ext_records = {}
+        created = (table.get_item(Key={"project_id": project_id}).get("Item") or {}).get("created_at") or project_id
+        instance = ar_extensions.instance_suffix(created)
         for name, doc in extensions.items():
             _plog(project_id, "extensions", f"Domain extension {name}: creating the project's credentials…")
-            rec = ar_extensions.provision(boto3.session.Session(), project_id, doc, ssm=ssm)
+            rec = ar_extensions.provision(boto3.session.Session(), project_id, doc, ssm=ssm, instance=instance)
             ext_records[name] = {**rec, "display_name": doc.get("display_name") or name}
             created_extensions.append((doc, rec))
             _plog(project_id, "extensions", f"Domain extension {name}: {rec['provider']} {rec['identity']} — "

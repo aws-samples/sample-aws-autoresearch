@@ -79,9 +79,18 @@ def required_by(config: dict) -> list[str]:
     return list(dict.fromkeys(ext))
 
 
-def username(project_id: str, doc: dict) -> str:
+def instance_suffix(created_at: str) -> str:
+    """Six hex characters from the project's creation time: a project deleted and created again under the same name
+    gets another user, so it never inherits its predecessor's calls, costs or resources in the external system."""
+    import hashlib
+
+    return hashlib.sha256(str(created_at).encode()).hexdigest()[:6]
+
+
+def username(project_id: str, doc: dict, instance: str | None = None) -> str:
     prov = doc.get("provider") or {}
-    return (str(prov.get("username_prefix", "ar-")) + project_id)[:128]
+    base = str(prov.get("username_prefix", "ar-")) + project_id
+    return (base[:121] + f"-{instance}") if instance else base[:128]
 
 
 def _password(n: int = 32) -> str:
@@ -99,12 +108,13 @@ def _idp(session, doc: dict):
     return session.client("cognito-idp", region_name=prov.get("region"))
 
 
-def provision(session, project_id: str, doc: dict, *, ssm) -> dict:
-    """Create the project's credentials; return the record kept on the project (no secrets)."""
+def provision(session, project_id: str, doc: dict, *, ssm, instance: str | None = None) -> dict:
+    """Create the project's credentials; return the record kept on the project (no secrets). ``instance``: this
+    project's instance_suffix (a re-provisioning of the same project keeps its user)."""
     prov = doc.get("provider") or {}
     if prov.get("type") != "cognito-user":
         raise ExtensionError(f"extension {doc.get('name')}: provider type {prov.get('type')!r} is not supported")
-    idp, user, pool = _idp(session, doc), username(project_id, doc), prov["user_pool_id"]
+    idp, user, pool = _idp(session, doc), username(project_id, doc, instance), prov["user_pool_id"]
     pw = _password()
     try:
         idp.admin_create_user(UserPoolId=pool, Username=user, MessageAction="SUPPRESS", TemporaryPassword=_password())

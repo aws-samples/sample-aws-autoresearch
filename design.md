@@ -280,10 +280,10 @@ enabled per project.
 | Part | What it is | Where it runs |
 |---|---|---|
 | Manifest `extension.json` | name, description, cost note, web URL, provider, client, skill, cost source, hooks | `s3://{bucket}/_platform/extensions/<name>/` |
-| Credential provider | creates the project's credentials at creation, removes them at deletion. `cognito-user`: a user `ar-<project>` in the system's Cognito pool (optionally in groups), its password in `/auto-research/projects/<id>/ext/<name>/password` | `create_project`, `delete_project` (`ar_extensions`) |
+| Credential provider | creates the project's credentials at creation, removes them at deletion. `cognito-user`: a user `ar-<project>-<6 hex of its creation time>` (a re-created project never shares its predecessor's user) in the system's Cognito pool (optionally in groups), its password in `/auto-research/projects/<id>/ext/<name>/password` | `create_project`, `delete_project` (`ar_extensions`) |
 | Client | wheels installed into `/opt/ar-ext/<name>` at boot, commands linked onto `/usr/local/bin`, the manifest's `client.env` (with `{username}`, `{password_param}`, `{project_id}` filled in) in the loop's environment and `/etc/profile.d` | researcher (`extensions.install`) |
 | Skill | `skill/SKILL.md` copied into `~/.claude/skills/<name>/`; `CLAUDE.md` tells the agent to read it | researcher |
-| Cost source | a command printing the project's calls with their estimates and costs (robots-sim: `rs costs --json` → `finalUsd`, `activeUsd`) | researcher (`CostPoller`) → `agent_api meter_extension` |
+| Cost source | a command printing the project's calls with their estimates and costs (robots-sim: `rs costs --json --since <project created_at>` → `finalUsd`, `activeUsd`; `since_arg` names the flag) | researcher (`CostPoller`; a ledger it cannot read is logged once) → `agent_api meter_extension` |
 | Hooks | `health` (command, at boot; the provider also checks a sign-in at creation), `on_stop` (command, when the loop ends: e.g. cancel running calls), `on_budget_exhausted` (default `disable-user`), `on_delete` (default `delete-user`) | commands on the researcher; `*-user` hooks in the control plane |
 
 **Install** (per deployment): build the extension package with the external system's tooling (robots-sim:
