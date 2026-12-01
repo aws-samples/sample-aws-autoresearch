@@ -390,6 +390,20 @@ export async function deleteProject(
   return json(await authFetch(`/projects/${projectId}`, { method: 'DELETE' }));
 }
 
+// Owner only: set the project's max budget (absolute USD). The difference is reserved from (raise) or
+// refunded to (lower) the owner's user budget; it cannot go below the amount already spent.
+export async function updateProjectBudget(
+  projectId: string,
+  budgetUsd: number
+): Promise<{ project_id: string; budget_usd: string; user_budget?: number; unchanged?: boolean }> {
+  return json(
+    await authFetch(`/projects/${projectId}/budget`, {
+      method: 'PUT',
+      body: JSON.stringify({ budget_usd: budgetUsd }),
+    })
+  );
+}
+
 export async function startSession(projectId: string): Promise<{ status: string }> {
   return json(await authFetch(`/projects/${projectId}/start`, { method: 'POST' }));
 }

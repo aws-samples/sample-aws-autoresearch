@@ -6,7 +6,9 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
+import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
+import Input from '@cloudscape-design/components/input';
 import Modal from '@cloudscape-design/components/modal';
 import Popover from '@cloudscape-design/components/popover';
 import Spinner from '@cloudscape-design/components/spinner';
@@ -20,6 +22,8 @@ import {
   startSession,
   stopSession,
   deleteProject,
+  getMe,
+  updateProjectBudget,
   getCurrentUserId,
   getMyJoinRequest,
   projectRole,
@@ -119,6 +123,11 @@ export default function ProjectLayout() {
   const [actionError, setActionError] = useState('');
   const [userSub, setUserSub] = useState('');
   const [joining, setJoining] = useState(false);
+  const [editBudget, setEditBudget] = useState(false);
+  const [budgetInput, setBudgetInput] = useState('');
+  const [budgetBalance, setBudgetBalance] = useState<number | null>(null);
+  const [budgetSaving, setBudgetSaving] = useState(false);
+  const [budgetError, setBudgetError] = useState('');
   const [joinRequested, setJoinRequested] = useState(false);
 
   useEffect(() => {
@@ -254,6 +263,88 @@ export default function ProjectLayout() {
       </Button>
     );
 
+  const openBudgetEditor = () => {
+    setBudgetInput(String(Number(project.budget_usd ?? 0)));
+    setBudgetError('');
+    setBudgetBalance(null);
+    setEditBudget(true);
+    getMe().then((me) => setBudgetBalance(me.budget)).catch(() => undefined);
+  };
+
+  const newBudget = Number(budgetInput);
+  const currentBudget = Number(project.budget_usd ?? 0);
+  const spentUsd = Number(project.spent_usd ?? 0);
+  const budgetDelta = newBudget - currentBudget;
+  const budgetInvalid =
+    !budgetInput.trim() || !Number.isFinite(newBudget) || newBudget <= 1
+      ? 'Enter an amount greater than $1.'
+      : newBudget < spentUsd
+        ? `Cannot be below the ${fmtUsd(spentUsd)} already spent.`
+        : budgetBalance !== null && budgetDelta > budgetBalance
+          ? `Needs ${fmtUsd(budgetDelta)} more than your available budget (${fmtUsd(budgetBalance)}).`
+          : '';
+
+  const handleSaveBudget = async () => {
+    if (!projectId || budgetInvalid) return;
+    setBudgetSaving(true);
+    setBudgetError('');
+    try {
+      await updateProjectBudget(projectId, newBudget);
+      setEditBudget(false);
+      await refresh();
+    } catch (err) {
+      setBudgetError(err instanceof Error ? err.message : 'Failed to update budget');
+    } finally {
+      setBudgetSaving(false);
+    }
+  };
+
+  const budgetModal = (
+    <Modal
+      visible={editBudget}
+      onDismiss={() => setEditBudget(false)}
+      header="Edit project budget"
+      footer={
+        <Box float="right">
+          <SpaceBetween direction="horizontal" size="xs">
+            <Button variant="link" onClick={() => setEditBudget(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={budgetSaving}
+              disabled={!!budgetInvalid || budgetDelta === 0}
+              onClick={handleSaveBudget}
+            >
+              Save
+            </Button>
+          </SpaceBetween>
+        </Box>
+      }
+    >
+      <SpaceBetween size="m">
+        <Box color="text-body-secondary">
+          The budget is reserved from your user budget: raising it reserves the difference, lowering
+          it refunds the difference. It takes effect while the project is running. Spent so far:{' '}
+          {fmtUsd(spentUsd)}. Your available budget:{' '}
+          {budgetBalance === null ? '…' : fmtUsd(budgetBalance)}.
+        </Box>
+        <FormField
+          label="Max budget (USD)"
+          errorText={budgetInput && budgetInvalid ? budgetInvalid : undefined}
+        >
+          <Input
+            type="number"
+            inputMode="decimal"
+            value={budgetInput}
+            onChange={({ detail }) => setBudgetInput(detail.value)}
+          />
+        </FormField>
+        {budgetError && <Alert type="error">{budgetError}</Alert>}
+      </SpaceBetween>
+    </Modal>
+  );
+
   const deleteButton = (
     <Button iconName="remove" loading={deleting} onClick={() => setConfirmDelete(true)}>
       Delete
@@ -367,6 +458,14 @@ export default function ProjectLayout() {
         <div>
           <Box variant="awsui-key-label">Spend</Box>
           {fmtUsd(project.spent_usd)} / {fmtUsd(project.budget_usd)}
+          {role === 'owner' && project.budget_reserved && (
+            <>
+              {' '}
+              <Button variant="inline-link" onClick={openBudgetEditor}>
+                Edit
+              </Button>
+            </>
+          )}
           {project.claude_cost_usd !== undefined && (
             <Box fontSize="body-s" color="text-body-secondary">
               Claude {fmtUsd(project.claude_cost_usd)} · researcher {fmtUsd(project.researcher_cost_usd)} ·
@@ -448,6 +547,7 @@ export default function ProjectLayout() {
           </SpaceBetween>
         </Container>
         {deleteModal}
+        {budgetModal}
       </SpaceBetween>
     );
   }
@@ -487,6 +587,7 @@ export default function ProjectLayout() {
           />
         </Container>
         {deleteModal}
+        {budgetModal}
       </SpaceBetween>
     );
   }
@@ -515,6 +616,7 @@ export default function ProjectLayout() {
       />
       <Outlet context={{ project, refresh, role } satisfies ProjectContext} />
       {deleteModal}
+      {budgetModal}
     </SpaceBetween>
   );
 }

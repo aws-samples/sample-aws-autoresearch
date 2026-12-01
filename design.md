@@ -222,6 +222,13 @@ Cost is capped **per user**. Each user has a **budget** — a spendable USD bala
 - **Deleting a project** refunds the unspent part to the owner: `delete_project` adds
   `max_budget − min(spent, max_budget)` back to `budget` (only for `budget_reserved` projects, so
   projects created before budgeting neither reserve nor refund).
+- **Changing a project's budget** (owner only, also while it runs): `PUT /projects/{id}/budget`
+  (`update_budget`) with `budget_usd`. A raise reserves the difference from the owner's balance
+  (conditioned on `budget >= delta`); a lower refunds it, and the new budget cannot be below
+  `spent_usd`. The balance move happens first, then the project row is updated only if its budget is
+  unchanged since the read; if that loses a race the balance move is reverted. The researcher re-reads
+  `budget_usd` each loop iteration. Extension credentials already disabled by the budget hard stop are
+  not re-enabled by this call.
 - **Budget-administrators** (`AutoResearch-Users.is_budget_admin`) can list every user's budget and
   set any user's budget. Regular users can only read their own. This is separate from the per-project
   owner/admin model. Editing is done through the `users` Lambda (§4).
@@ -415,6 +422,8 @@ Grouped by purpose:
   budget-admin routes `GET /users` (all pool users ⋈ budgets, via Cognito `ListUsers`) and
   `PUT /users/{sub}/budget` (set a user's budget). `create_project` reserves budget and
   `delete_project` refunds it (§ Budgets).
+- **Project budget:** `update_budget` — `PUT /projects/{id}/budget` (owner) raises or lowers a project's
+  max budget against the owner's balance (§ Budgets).
 - **Domain extensions:** `extensions` (`GET /extensions`: the public fields of the installed manifests);
   `create_project`, `delete_project` and `agent_api` run the extensions' credential providers and hooks
   (`ar_extensions` in the shared layer; see "Domain extensions").

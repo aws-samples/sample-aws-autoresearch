@@ -444,6 +444,11 @@ class ApiStack(Stack):
         users_table.grant_read_write_data(fn_create_project)
         users_table.grant_read_write_data(fn_delete_project)
 
+        # --- update_budget: owner raises/lowers a project's max budget against their user balance ---
+        fn_update_budget = make_fn("update_budget")
+        projects_table.grant_read_write_data(fn_update_budget)
+        users_table.grant_read_write_data(fn_update_budget)
+
         # --- get_logs: CloudWatch tail (update stream) ---
         fn_get_logs = make_fn("get_logs")
         fn_get_logs.add_to_role_policy(
@@ -522,6 +527,7 @@ class ApiStack(Stack):
             ("CreateProject", POST, "/projects", fn_create_project),
             ("CreateProjectUploadUrl", POST, "/projects/upload-url", fn_create_project),
             ("DeleteProject", DELETE, "/projects/{projectId}", fn_delete_project),
+            ("UpdateProjectBudget", PUT, "/projects/{projectId}/budget", fn_update_budget),
             ("ListProjects", GET, "/projects", fn_get_experiments),
             ("GetExperiments", GET, "/projects/{projectId}/experiments", fn_get_experiments),
             ("GetWorkers", GET, "/projects/{projectId}/workers", fn_get_workers),
