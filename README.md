@@ -12,6 +12,8 @@ the web app.
 
 >📝 **Blog post:** [From Literature to Experiments: An AI Researcher on AWS](https://builder.aws.com/content/3LYEnzizOAzNKzdB6PA3NstE1n1/from-literature-to-experiments-an-ai-researcher-on-aws)
 
+>📝 **Blog post (robotics domain extension):** [Let an AI Researcher improve a robot policy: the Robot Policy Workbench as an AWS autoresearch extension](https://builder.aws.com/content/3MvCjRM1eISaqmGrdER2kJFCAxp/let-an-ai-researcher-improve-a-robot-policy-the-robot-policy-workbench-as-an-aws-autoresearch-extension)
+
 > **This README is the main user documentation.** Its core is the **bootstrap-directory
 > convention** below — define any conforming project as a folder, upload it, and the AI Researcher
 > picks it up and runs. `demos/` has ready-to-run examples.
@@ -261,7 +263,8 @@ the user from step 2.
 
 A domain extension lets the AI Researcher use a specialised external system through its own API, as its
 own per-project user, with every call's cost counted in the project budget (design.md, "Domain
-extensions"). Install one per deployment from the package the external system builds, e.g. robots-sim:
+extensions"). Install one per deployment from the package the external system builds, e.g. robots-sim
+(see the [blog post](https://builder.aws.com/content/3MvCjRM1eISaqmGrdER2kJFCAxp/let-an-ai-researcher-improve-a-robot-policy-the-robot-policy-workbench-as-an-aws-autoresearch-extension) for the robotics extension):
 
 ```bash
 # in the robots-sim repository (deployed in the same account and region):
