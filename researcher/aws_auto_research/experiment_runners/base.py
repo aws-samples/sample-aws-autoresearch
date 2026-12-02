@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from abc import ABC, abstractmethod
 from functools import cached_property
 
@@ -20,6 +21,23 @@ from ..metrics import Metrics, MetricsError, parse_metrics
 from ..result import RunResult
 
 _METRICS_FILE = "metrics.json"
+
+
+def eval_seconds_file(s: Settings) -> str | None:
+    """Where the evaluation's wall time accumulates for this experiment (next to its result file; None outside a
+    dispatch). run-eval adds to it on every call: an evaluation that exits 'not finished, run again' and is resumed
+    still totals its whole time."""
+    if not (s.result_file and s.exp_id):
+        return None
+    return os.path.join(os.path.dirname(s.result_file), f"{s.exp_id}.eval_seconds")
+
+
+def measured_eval_seconds(path: str | None) -> int:
+    try:
+        with open(path or "") as f:
+            return max(0, int(float(f.read().strip() or 0)))
+    except (OSError, ValueError):
+        return 0
 
 
 def _norm(v: str | None) -> str | None:
@@ -88,7 +106,9 @@ class ExperimentRunner(ABC):
         # Clear any stale result so a crashed run never reports a previous run's metric.
         self.backend.run(f"rm -f {_METRICS_FILE} src/{_METRICS_FILE} 2>/dev/null; true")
         print(f"=== running evaluation on {self.backend.label} (capped by the experiment timeout at dispatch) ===")
+        t0 = time.monotonic()
         r = self.backend.run(cmd)
+        self._add_eval_seconds(time.monotonic() - t0)
         print(r.stdout, end="")
         if r.stderr:
             print(r.stderr, end="")
@@ -109,6 +129,17 @@ class ExperimentRunner(ABC):
         if m.metrics:
             print(f"metrics: {json.dumps(m.metrics)}")
         return m
+
+    def _add_eval_seconds(self, secs: float) -> None:
+        path = eval_seconds_file(self.s)
+        if not path:
+            return
+        total = measured_eval_seconds(path) + round(secs)      # read before open(): "w" truncates the file
+        try:
+            with open(path, "w") as f:
+                f.write(str(total))
+        except OSError:
+            pass          # a missing measurement must not fail the evaluation: the dispatcher falls back to its own clock
 
     def exec(self, command: str) -> int:
         """Run an arbitrary command on the compute target (debug loop / log tailing)."""
@@ -142,7 +173,8 @@ class ExperimentRunner(ABC):
             status=status,
             metric=_norm(metric),
             peak_vram_mb=_norm(vram),
-            run_seconds=int(run_seconds),
+            # the measured evaluation time wins over what the agent typed (it often has no way to know it)
+            run_seconds=measured_eval_seconds(eval_seconds_file(self.s)) or int(run_seconds),
             run_log_s3_uri=f"{self._s3()}/experiments/{self.s.exp_id}/run.log",
             notes=notes,
         )

@@ -121,6 +121,28 @@ def read_costs(doc: dict, env: dict[str, str], since: str | None = None, run=sub
         raise ValueError(f"`{cmd}` printed no ledger ({e}): {out.strip()[:200]}") from e
 
 
+def ledger_totals(exts: dict[str, tuple[dict, dict[str, str]]], since: str | None = None,
+                  log: Callable[[str], None] = print) -> dict[str, float]:
+    """{extension: finished + running USD} from each extension's own ledger. An extension whose ledger cannot be read
+    is left out (the caller then attributes nothing to it)."""
+    out = {}
+    for name, (doc, env) in exts.items():
+        try:
+            final, active = read_costs(doc, env, since)
+        except ValueError as e:
+            log(f"[ext] {name}: cannot read its costs: {e}")
+            continue
+        out[name] = final + active
+    return out
+
+
+def attributed(before: dict[str, float], after: dict[str, float], shares: int = 1) -> dict[str, float]:
+    """What each extension's ledger grew by between two readings, divided by the experiments that ran at the same
+    time (their windows overlap, so the sum stays the ledger's growth). Never negative: a reservation that settles
+    below its estimate shrinks the ledger, which is not a refund to attribute."""
+    return {n: max(0.0, after[n] - before[n]) / max(1, shares) for n in after if n in before}
+
+
 class CostPoller:
     """Polls every metered extension's ledger and meters it into the project (agent_api meter_extension)."""
 

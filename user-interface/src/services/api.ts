@@ -137,8 +137,9 @@ export interface Experiment {
   peak_vram_mb?: number | string;
   run_seconds?: number;
   worker_uptime_seconds?: number;
-  cost_usd?: number | string; // agent_cost_usd + worker_cost_usd (metered)
+  cost_usd?: number | string; // agent_cost_usd + worker_cost_usd + extension_cost_usd (metered)
   agent_cost_usd?: number | string; // the run-experiment sub-agent's Claude usage
+  extension_cost_usd?: number | string; // a domain extension's simulation/training, from its own ledger
   worker_cost_usd?: number | string; // GPU worker running time attributed to this experiment
   created_at?: string;
   completed_at?: string;

@@ -96,3 +96,20 @@ def test_ec2_prepare_capacity_error(settings, project, mocker):
     mocker.patch.object(r, "_start", side_effect=aws.CapacityError("no capacity"))
     with pytest.raises(aws.CapacityError):
         r.prepare(sleep=lambda _s: None)
+
+
+def test_eval_time_accumulates_across_resumed_runs_and_wins_over_the_agent(settings, project, monkeypatch):
+    from aws_auto_research.experiment_runners import base
+    clock = iter([0.0, 5400.0, 6000.0, 8100.0])             # two run-eval calls: 90 min, then 35 min
+    import types, time as _time
+    monkeypatch.setattr(base, "time", types.SimpleNamespace(**{**vars(_time), "monotonic": lambda: next(clock)}))
+    r = build(LocalRunner, settings, project, FakeBackend())
+    r.run_eval(); r.run_eval()
+    r.write_result("keep", "0.5", "null", 0, notes="the agent could not know")
+    assert json.loads(open(settings.result_file).read())["run_seconds"] == 7500
+
+
+def test_write_result_keeps_the_agents_time_when_nothing_was_measured(settings, project):
+    r = build(LocalRunner, settings, project, FakeBackend())
+    r.write_result("crash", "null", "null", 42)
+    assert json.loads(open(settings.result_file).read())["run_seconds"] == 42

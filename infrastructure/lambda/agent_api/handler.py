@@ -21,6 +21,7 @@ Actions:
     meter_instance     {project_id, instance_id, start_epoch, end_epoch}       -> {kind, charged_seconds, charged_usd}
     meter_claude       {project_id, invocation_id, cumulative_usd, experiment_id?} -> {charged_usd}
     record_worker_usage {project_id, experiment_id, worker_uptime_seconds}      -> {recorded, worker_cost_usd}
+    record_extension_usage {project_id, experiment_id, extension, cost_usd, run_id} -> {recorded, extension_cost_usd}
     meter_extension    {project_id, extension, final_usd, active_usd}          -> {charged_usd, extension_usd}
 
 Every response is {"ok": true, ...} or {"ok": false, "error": "..."}.
@@ -38,6 +39,9 @@ strings), kept in `spent_usd`. Totals change only through the metering actions, 
   increase over the last value seen for that invocation_id (`claude_hwm`) — again retry-safe.
 - record_worker_usage: per-experiment ATTRIBUTION of worker time (display only — the project total
   already comes from meter_instance). Recorded once per experiment.
+- record_extension_usage: per-experiment ATTRIBUTION of a domain extension's spend (display only — the
+  project total already comes from meter_extension). The researcher sends what the extension's ledger
+  grew by while the experiment ran. Additive per (extension, run_id), so a retried call is a no-op.
 - meter_extension: a domain extension's own ledger of the project's calls (polled on the researcher from
   the extension's cost command, e.g. `rs costs --json`): `final_usd` (finished calls) and `active_usd`
   (running calls: their estimate, a reservation). The extension's share is final + active; `final` never
@@ -78,7 +82,7 @@ PROJECT_WRITABLE = {"best_metric", "status", "paper_pdf_s3_uri"}
 
 # Experiment cost fields are owned by the metering actions; agent writes to them are dropped.
 EXPERIMENT_COST_FIELDS = {"cost_usd", "agent_cost_usd", "worker_cost_usd", "worker_uptime_seconds",
-                          "worker_usage_runs"}
+                          "worker_usage_runs", "extension_cost_usd", "extension_usage_runs"}
 
 COST_TOTALS = ("claude_cost_usd", "researcher_cost_usd", "worker_cost_usd", "extension_cost_usd")
 _MAX_EXTENSION_USD = 1000000.0     # sanity cap on one extension's reported ledger
@@ -439,6 +443,29 @@ def record_worker_usage(event):
     return {"recorded": True, "worker_uptime_seconds": secs, "worker_cost_usd": _fmt(cost)}
 
 
+def record_extension_usage(event):
+    """Attribute a domain extension's spend (simulation, training) to one experiment run. Display only: the
+    project's extension_cost_usd already includes it via meter_extension. Additive per (extension, run_id)."""
+    _req(event, "project_id", "experiment_id", "extension")
+    name = str(event["extension"])
+    cost = _usd(event.get("cost_usd", 0))
+    if not (0 <= cost <= Decimal(str(_MAX_EXTENSION_USD))):
+        raise ValueError(f"invalid extension cost {cost}")
+    run_id = f"{name}:{str(event.get('run_id') or 'default')[:100]}"
+    try:
+        dynamodb.Table(EXPERIMENTS).update_item(
+            Key={"project_id": event["project_id"], "experiment_id": event["experiment_id"]},
+            UpdateExpression="ADD extension_cost_usd :c, cost_usd :c, extension_usage_runs :r",
+            ConditionExpression="attribute_exists(experiment_id) AND NOT contains(extension_usage_runs, :rid)",
+            ExpressionAttributeValues={":c": cost, ":r": {run_id}, ":rid": run_id},
+        )
+    except _ddb.exceptions.ConditionalCheckFailedException:
+        return {"recorded": False, "reason": "experiment missing or this run already recorded"}
+    except _ddb.exceptions.ClientError as e:  # e.g. a legacy row whose cost_usd is a string
+        return {"recorded": False, "reason": str(e)[:200]}
+    return {"recorded": True, "extension_cost_usd": _fmt(cost)}
+
+
 def meter_extension(event):
     """Set a domain extension's share of the project's spend from its own ledger (see "Cost model")."""
     _req(event, "project_id", "extension")
@@ -505,6 +532,7 @@ _ACTIONS = {
     "meter_claude": meter_claude,
     "record_worker_usage": record_worker_usage,
     "meter_extension": meter_extension,
+    "record_extension_usage": record_extension_usage,
 }
 
 

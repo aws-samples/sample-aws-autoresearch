@@ -128,6 +128,22 @@ def test_record_worker_usage_per_run(api):
     assert project(ddb)["spent_usd"] == "1.5"
 
 
+def test_record_extension_usage_per_run(api):
+    h, ddb = api
+    ddb.Table("E").put_item(Item={"project_id": "demo", "experiment_id": "e1", "state": "running"})
+    r = call(h, action="record_extension_usage", experiment_id="e1", extension="robots-sim", cost_usd="7.25", run_id="r1")
+    assert r["recorded"] and Decimal(r["extension_cost_usd"]) == Decimal("7.25")
+    # a retry of the same run is a no-op; another run (or another extension) accumulates
+    assert not call(h, action="record_extension_usage", experiment_id="e1", extension="robots-sim", cost_usd="7.25", run_id="r1")["recorded"]
+    assert call(h, action="record_extension_usage", experiment_id="e1", extension="robots-sim", cost_usd="1", run_id="r2")["recorded"]
+    e = ddb.Table("E").get_item(Key={"project_id": "demo", "experiment_id": "e1"})["Item"]
+    assert e["extension_cost_usd"] == Decimal("8.25") and e["cost_usd"] == Decimal("8.25")
+    # attribution only: the project's spend comes from meter_extension
+    assert project(ddb)["spent_usd"] == "1.5"
+    assert not call(h, action="record_extension_usage", experiment_id="nope", extension="robots-sim", cost_usd="1")["recorded"]
+    assert not call(h, action="record_extension_usage", experiment_id="e1", extension="robots-sim", cost_usd="-1")["ok"]
+
+
 def test_fallback_rate_is_used_but_not_cached(api, monkeypatch):
     h, ddb = api
     ddb.Table("P").update_item(Key={"project_id": "demo"}, UpdateExpression="REMOVE worker_hourly_usd")

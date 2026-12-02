@@ -115,6 +115,12 @@ class ControlPlaneClient:
             payload["experiment_id"] = experiment_id
         return self._invoke(payload)
 
+    def record_extension_usage(self, project_id: str, experiment_id: str, extension: str, cost_usd: float,
+                               run_id: str) -> dict:
+        return self._invoke({"action": "record_extension_usage", "project_id": project_id,
+                             "experiment_id": experiment_id, "extension": extension,
+                             "cost_usd": f"{cost_usd:.6f}", "run_id": run_id})
+
     def record_worker_usage(self, project_id: str, experiment_id: str, seconds: int, run_id: str) -> dict:
         return self._invoke({"action": "record_worker_usage", "project_id": project_id,
                              "experiment_id": experiment_id, "worker_uptime_seconds": int(seconds),

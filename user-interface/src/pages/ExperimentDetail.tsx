@@ -147,6 +147,7 @@ export default function ExperimentDetail() {
             {(e.agent_cost_usd !== undefined || e.worker_cost_usd !== undefined) && (
               <Box fontSize="body-s" color="text-body-secondary">
                 Claude {fmtUsd(e.agent_cost_usd ?? 0)} · worker {fmtUsd(e.worker_cost_usd ?? 0)}
+                {e.extension_cost_usd !== undefined && ` · extensions ${fmtUsd(e.extension_cost_usd)}`}
               </Box>
             )}
           </div>

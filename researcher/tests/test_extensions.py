@@ -102,3 +102,10 @@ def test_command_hooks_run_and_credential_hooks_are_left_to_the_platform():
     assert ran == [["bash", "-lc", "rs cancel --mine"]] and "exited 0" in logs[0]
     ext.hook(DOC, "on_budget_exhausted", {}, logs.append, run=lambda argv, **kw: ran.append(argv) or done(0))
     assert len(ran) == 1                                       # disable-user runs in agent_api, not here
+
+
+def test_attributed_is_the_ledger_growth_shared_between_concurrent_experiments():
+    assert ext.attributed({"a": 2.0, "b": 1.0}, {"a": 9.0, "b": 1.0}) == {"a": 7.0, "b": 0.0}
+    assert ext.attributed({"a": 2.0}, {"a": 8.0}, shares=3) == {"a": 2.0}
+    assert ext.attributed({"a": 5.0}, {"a": 4.0}) == {"a": 0.0}          # a reservation settled below its estimate
+    assert ext.attributed({}, {"a": 4.0}) == {}                            # no reading before: nothing to attribute

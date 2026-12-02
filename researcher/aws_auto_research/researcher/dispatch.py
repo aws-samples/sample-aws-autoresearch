@@ -11,6 +11,11 @@ Cost accounting happens HERE, in code, never via the agent:
 - in ec2 mode the worker's running time during the experiment is measured from EC2 state
   (worker_usage.WorkerUsage) and attributed to the experiment (worker_cost_usd). The project's billed
   worker total is metered on the worker itself (instance-meter.sh), so this is attribution only;
+- a domain extension's spend (robots-sim simulation and training) is read from its own ledger before and
+  after the sub-agent and the growth is attributed to the experiment (extension_cost_usd; the project total
+  comes from the loop's CostPoller, so this too is attribution only);
+- run_seconds is the evaluation time the runner measured (run-eval), else the sub-agent's report, else this
+  dispatch's own wall clock — never the 0 an agent writes when it cannot know;
 - the sub-agent's --max-budget-usd is bounded by the project's remaining budget.
 """
 
@@ -23,10 +28,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from .. import aws
+from .. import extensions as _ext
 from ..config import Settings
 from ..control_plane import ControlPlaneClient
 from ..costs import MIN_CLAUDE_BUDGET_USD, ClaudeCostMeter, budget_for_claude, claude_reporter, run_metered
 from ..experiment_runners import runner_for
+from ..experiment_runners.base import measured_eval_seconds
 from ..logs import LogShipper
 from ..worker_usage import WorkerUsage
 from .spend import remaining_usd
@@ -85,6 +92,10 @@ def dispatch_experiment(exp_id: str, branch: str | None = None, worker_id: str |
     log_file = os.path.join(log_dir, f"{exp_id}.jsonl")
     result_file = os.path.join(log_dir, f"{exp_id}.result.json")
     open(result_file, "w").close()
+    try:
+        os.remove(os.path.join(log_dir, f"{exp_id}.eval_seconds"))      # a re-dispatch measures its own run
+    except FileNotFoundError:
+        pass
     stream = f"experiment/{exp_id}"
     agent_log_s3 = f"{s3}/experiments/{exp_id}/agent.jsonl"
     mins = int(project.experiment_timeout_minutes or 15)
@@ -137,6 +148,12 @@ def dispatch_experiment(exp_id: str, branch: str | None = None, worker_id: str |
     if runner_name == "ec2" and wid:
         usage = WorkerUsage(lambda: aws.instance_state_and_launch(s.region, wid)).start()
 
+    # Domain extensions (simulation, training) bill on their own ledgers, not on this box: read them before and after
+    # the sub-agent so the experiment shows what its calls cost, not only the Claude and worker time.
+    exts = _ext.loop_extensions(project)
+    since = getattr(project, "created_at", None)
+    ext_before = _ext.ledger_totals(exts, since, log=lambda m: print(f"[dispatch] {m}", flush=True)) if exts else {}
+    started = time.time()
     rc = 1
     try:
         rc = run_metered(argv, subenv, meter,
@@ -149,7 +166,12 @@ def dispatch_experiment(exp_id: str, branch: str | None = None, worker_id: str |
     subprocess.run(["aws", "s3", "cp", log_file, agent_log_s3, "--region", s.region],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    wall_s = int(time.time() - started)
     result = _assemble_result(result_file, exp_id, stream, agent_log_s3, timed_out, mins)
+    # Run time: the evaluation time the runner measured, else what the sub-agent reported, else this dispatch's own
+    # clock (a sub-agent that ran the evaluation itself, or crashed before writing a result, reports 0).
+    result["run_seconds"] = (measured_eval_seconds(os.path.join(log_dir, f"{exp_id}.eval_seconds"))
+                             or int(result.get("run_seconds") or 0) or wall_s)
     # Metered costs — authoritative, they override anything the sub-agent wrote.
     agent_cost = meter.total_usd
     worker_secs, worker_cost = 0, 0.0
@@ -160,13 +182,26 @@ def dispatch_experiment(exp_id: str, branch: str | None = None, worker_id: str |
             worker_cost = float(r.get("worker_cost_usd") or 0)
         else:
             print(f"[dispatch] record_worker_usage({exp_id}): {r.get('error') or r.get('reason')}", flush=True)
+    ext_cost = 0.0
+    if ext_before:
+        ext_after = _ext.ledger_totals({n: exts[n] for n in ext_before}, since,
+                                       log=lambda m: print(f"[dispatch] {m}", flush=True))
+        for name, usd in _ext.attributed(ext_before, ext_after, n_concurrent).items():
+            r = client.record_extension_usage(s.project_id, exp_id, name, usd, run_id)
+            if r.get("ok") and r.get("recorded"):
+                ext_cost += usd
+            else:
+                print(f"[dispatch] record_extension_usage({exp_id}, {name}): {r.get('error') or r.get('reason')}",
+                      flush=True)
     result.update({
         "worker_uptime_seconds": worker_secs,
         "worker_cost_usd": f"{worker_cost:.4f}",
         "agent_cost_usd": f"{agent_cost:.4f}",
-        "cost_usd": f"{worker_cost + agent_cost:.4f}",
+        "extension_cost_usd": f"{ext_cost:.4f}",
+        "cost_usd": f"{worker_cost + agent_cost + ext_cost:.4f}",
     })
-    print(f"[dispatch] {exp_id}: agent ${agent_cost:.4f} + worker {worker_secs}s ${worker_cost:.4f}", flush=True)
+    print(f"[dispatch] {exp_id}: agent ${agent_cost:.4f} + worker {worker_secs}s ${worker_cost:.4f}"
+          f" + extensions ${ext_cost:.4f}; run time {result['run_seconds']}s", flush=True)
     return result
 
 

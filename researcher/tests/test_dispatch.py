@@ -11,6 +11,7 @@ class FakeClient:
         self.project = project
         self.claude = []
         self.worker_usage = []
+        self.ext_usage = []
 
     def get_project(self, pid):
         return Project.model_validate(self.project)
@@ -21,6 +22,11 @@ class FakeClient:
     def record_worker_usage(self, pid, exp_id, secs, run_id):
         self.worker_usage.append((exp_id, secs, run_id))
         return {"ok": True, "recorded": True, "worker_cost_usd": f"{secs / 3600 * 0.615:.6f}"}
+
+
+    def record_extension_usage(self, pid, exp_id, ext, usd, run_id):
+        self.ext_usage.append((exp_id, ext, round(usd, 6), run_id))
+        return {"ok": True, "recorded": True}
 
 
 class FakeRunner:
@@ -172,3 +178,42 @@ def test_exhausted_budget_does_not_launch(env, monkeypatch):
 
     r = dispatch.dispatch_experiment("step-1-a", worker_id="i-0abc")
     assert r["status"] == "crash" and "budget" in r["notes"]
+
+
+def test_run_seconds_is_measured_not_typed_by_the_agent(env, monkeypatch, tmp_path):
+    c = FakeClient(_project(experiment_runner="local"))
+    monkeypatch.setattr(dispatch, "ControlPlaneClient", lambda region: c)
+    monkeypatch.setattr(dispatch, "run_metered", _fake_claude([], rc=0, result_json={
+        "experiment_id": "step-1-a", "status": "keep", "run_seconds": 0}))
+    # the runner's run-eval measured 2 h 10 min across a resumed evaluation; the agent wrote 0
+    logs = tmp_path / "workspace" / "logs"
+    real = dispatch.run_metered
+
+    def run(argv, subenv, meter, on_line):
+        (logs / "step-1-a.eval_seconds").write_text("7800")
+        return real(argv, subenv, meter, on_line)
+    monkeypatch.setattr(dispatch, "run_metered", run)
+    assert dispatch.dispatch_experiment("step-1-a")["run_seconds"] == 7800
+
+
+def test_run_seconds_falls_back_to_the_dispatch_clock(env, monkeypatch):
+    c = FakeClient(_project(experiment_runner="local"))
+    monkeypatch.setattr(dispatch, "ControlPlaneClient", lambda region: c)
+    monkeypatch.setattr(dispatch, "run_metered", _fake_claude([], rc=124))      # no result at all
+    ticks = iter([1000.0, 4600.0])      # dispatch reads the clock before and after the sub-agent
+    import types, time as _time
+    monkeypatch.setattr(dispatch, "time", types.SimpleNamespace(**{**vars(_time), "time": lambda: next(ticks)}))
+    assert dispatch.dispatch_experiment("step-1-a")["run_seconds"] == 3600
+
+
+def test_extension_spend_is_attributed_to_the_experiment(env, monkeypatch):
+    c = FakeClient(_project(experiment_runner="local"))
+    monkeypatch.setattr(dispatch, "ControlPlaneClient", lambda region: c)
+    monkeypatch.setattr(dispatch, "run_metered", _fake_claude([ASSISTANT], rc=0))
+    monkeypatch.setattr(dispatch._ext, "loop_extensions", lambda project: {"robots-sim": ({}, {})})
+    readings = iter([{"robots-sim": 10.0}, {"robots-sim": 17.5}])
+    monkeypatch.setattr(dispatch._ext, "ledger_totals", lambda exts, since=None, log=print: next(readings))
+    r = dispatch.dispatch_experiment("step-1-a")
+    assert r["extension_cost_usd"] == "7.5000"
+    assert float(r["cost_usd"]) == pytest.approx(float(r["agent_cost_usd"]) + 7.5, abs=1e-4)
+    assert c.ext_usage[0][:3] == ("step-1-a", "robots-sim", 7.5) and c.ext_usage[0][3] == c.claude[-1][0]

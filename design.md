@@ -258,7 +258,10 @@ Invariants:
   used for that charge only and never cached, so the next charge retries the Pricing API.
 - **Per-experiment cost is attribution.** `dispatch` records the sub-agent's Claude cost
   (`agent_cost_usd`) and the worker's running time during the experiment measured from EC2 state
-  (`worker_uptime_seconds`, `worker_cost_usd`); `cost_usd` is their sum. Each dispatch is its own run
+  (`worker_uptime_seconds`, `worker_cost_usd`); `cost_usd` is their sum plus `extension_cost_usd`: how much each
+  domain extension's ledger grew between the start and the end of the dispatch (read with the extension's cost
+  command, shared between experiments that ran at the same time, recorded with `record_extension_usage`).
+  The calls of an experiment that are still running when it ends are counted in the next one. Each dispatch is its own run
   id, so a re-dispatched experiment accumulates both runs. The project's worker total is the
   per-instance meter, which also includes time outside experiments (e.g. the provisioning boot).
 - **Per-iteration record.** After every research step the loop appends the deltas of all three totals
@@ -707,8 +710,9 @@ in chronological order.
 | `branch` | S | Git branch in `{project}-code` holding this experiment's diff. |
 | `metric_value` | N | The measured objective for this experiment. |
 | `peak_vram_mb` | N | Peak GPU memory used (if reported). |
-| `run_seconds` | N | Wall-clock of the evaluation run. |
+| `run_seconds` | N | Wall-clock of the evaluation run: the time `runner run-eval` measured (summed over repeated calls, so a resumed evaluation counts in full); else what the sub-agent reported; else the dispatch's own clock. Never the agent's guess. |
 | `worker_uptime_seconds` | N | How long the worker was on for this experiment (cost basis). |
+| `extension_cost_usd` | N | Spend on the project's domain extensions (simulation, training) while the experiment ran; part of `cost_usd`. |
 | `cost_usd` | S (number) | Per-experiment cost estimate. In ec2 mode `run-ec2-experiment/write-result.sh` computes `worker_uptime_seconds ÷ 3600 × (worker rate)` (cost on top of the researcher). In local mode it is always `0` — the experiment runs on the researcher, whose runtime is billed via `researcher_cost_usd`. |
 | `created_at` / `completed_at` | S | ISO-8601 dispatch / finalize times. |
 | `log_stream` | S | CloudWatch stream for the sub-agent (`experiment/<experiment_id>`). |
