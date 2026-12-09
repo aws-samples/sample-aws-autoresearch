@@ -109,7 +109,7 @@ export default function CreateProjectPage() {
   const [installed, setInstalled] = useState<InstalledExtension[] | null>(null);
   const [required, setRequired] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
-  const [model, setModel] = useState({ label: 'Claude Opus 4.8', value: 'us.anthropic.claude-opus-4-8' });
+  const [model, setModel] = useState({ label: 'Claude Opus 5.5', value: 'global.anthropic.claude-opus-5-5' });
   const [budget, setBudget] = useState('30');
   const [availBudget, setAvailBudget] = useState<number | null>(null); // caller's available USD budget
   const [patience, setPatience] = useState('10');
@@ -330,8 +330,9 @@ export default function CreateProjectPage() {
                 selectedOption={model}
                 onChange={({ detail }) => setModel(detail.selectedOption as typeof model)}
                 options={[
-                  { label: 'Claude Opus 4.8', value: 'us.anthropic.claude-opus-4-8' },
-                  { label: 'Claude Sonnet 4.5', value: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' },
+                  { label: 'Claude Opus 5.5', value: 'global.anthropic.claude-opus-5-5' },
+                  { label: 'Claude Sonnet 5.5', value: 'global.anthropic.claude-sonnet-5-5' },
+                  { label: 'Claude Haiku 5.5', value: 'global.anthropic.claude-haiku-5-5' },
                 ]}
               />
             </FormField>

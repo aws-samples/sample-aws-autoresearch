@@ -54,6 +54,9 @@ def test_model_families():
     assert prices("us.anthropic.claude-sonnet-4-5-20250929-v1:0")[:2] == (3.0, 15.0)
     assert prices("claude-haiku-4-5")[:2] == (1.0, 5.0)
     assert prices("anthropic.claude-3-5-haiku-20241022-v1:0")[:2] == (0.80, 4.0)
+    assert prices("global.anthropic.claude-opus-5-5")[:2] == (4.0, 20.0)
+    assert prices("global.anthropic.claude-sonnet-5-5")[:2] == (2.0, 10.0)
+    assert prices("global.anthropic.claude-haiku-5-5")[:2] == (0.10, 0.50)
 
 
 def test_result_event_is_authoritative_and_reported_cumulatively():

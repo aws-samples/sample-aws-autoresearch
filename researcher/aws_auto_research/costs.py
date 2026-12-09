@@ -31,6 +31,9 @@ _OPUS_OLD = (15.0, 75.0, 18.75, 30.0, 1.50)   # Opus 4 / 4.1
 _SONNET_4 = (3.0, 15.0, 3.75, 6.0, 0.30)      # Sonnet 4.x
 _HAIKU_45 = (1.0, 5.0, 1.25, 2.0, 0.10)       # Haiku 4.5
 _HAIKU_35 = (0.80, 4.0, 1.0, 1.6, 0.08)       # Haiku 3.5
+_OPUS_55 = (4.0, 20.0, 5.0, 8.0, 0.20)        # Opus 5.5
+_SONNET_55 = (2.0, 10.0, 2.5, 4.0, 0.10)      # Sonnet 5.5
+_HAIKU_55 = (0.10, 0.50, 0.125, 0.20, 0.01)   # Haiku 5.5
 _UNKNOWN = _OPUS_NEW
 WEB_SEARCH_USD = 0.01                          # per server-side web search request
 GEO_PREMIUM = 1.10                             # geographic/in-region vs global inference profile
@@ -58,6 +61,8 @@ def _family(model: str) -> tuple[str, int, int]:
 
 def prices(model: str) -> tuple[float, float, float, float, float]:
     fam, major, minor = _family(model)
+    if fam and (major, minor) >= (5, 5):
+        return {"opus": _OPUS_55, "sonnet": _SONNET_55, "haiku": _HAIKU_55}[fam]
     if fam == "opus":
         return _OPUS_OLD if (major, minor) < (4, 5) else _OPUS_NEW
     if fam == "sonnet":

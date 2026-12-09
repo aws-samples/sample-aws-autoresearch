@@ -49,3 +49,6 @@ Thumbs.db
 
 # ─── Generated: create_project Lambda seed (built by scripts/package_lambdas.sh) ───
 infrastructure/lambda/create_project/seed/
+
+# Dev
+dev/
