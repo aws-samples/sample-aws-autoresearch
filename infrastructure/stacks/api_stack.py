@@ -449,6 +449,10 @@ class ApiStack(Stack):
         projects_table.grant_read_write_data(fn_update_budget)
         users_table.grant_read_write_data(fn_update_budget)
 
+        # --- update_settings: owner/admin changes a project's run settings (patience) while it runs ---
+        fn_update_settings = make_fn("update_settings")
+        projects_table.grant_read_write_data(fn_update_settings)
+
         # --- get_logs: CloudWatch tail (update stream) ---
         fn_get_logs = make_fn("get_logs")
         fn_get_logs.add_to_role_policy(
@@ -528,6 +532,7 @@ class ApiStack(Stack):
             ("CreateProjectUploadUrl", POST, "/projects/upload-url", fn_create_project),
             ("DeleteProject", DELETE, "/projects/{projectId}", fn_delete_project),
             ("UpdateProjectBudget", PUT, "/projects/{projectId}/budget", fn_update_budget),
+            ("UpdateProjectSettings", PUT, "/projects/{projectId}/settings", fn_update_settings),
             ("ListProjects", GET, "/projects", fn_get_experiments),
             ("GetExperiments", GET, "/projects/{projectId}/experiments", fn_get_experiments),
             ("GetWorkers", GET, "/projects/{projectId}/workers", fn_get_workers),

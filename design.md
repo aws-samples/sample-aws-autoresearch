@@ -427,6 +427,13 @@ Grouped by purpose:
   `delete_project` refunds it (§ Budgets).
 - **Project budget:** `update_budget` — `PUT /projects/{id}/budget` (owner) raises or lowers a project's
   max budget against the owner's balance (§ Budgets).
+- **Project settings:** `update_settings` — `PUT /projects/{id}/settings` (owner or admin) with
+  `{"patience": N}` (an integer, 0 to 1000; 0 disables it), also while the project runs. The researcher
+  reads `patience` from the project record at the top of every loop iteration, so the change applies at
+  its next step; a value at or below the current run of steps without a kept experiment stops the research
+  there ("patience exhausted"). In the UI: "Edit" next to Patience under Experiment parameters, which
+  shows the current count of steps since the last kept experiment and warns when the new value stops the
+  research at once.
 - **Domain extensions:** `extensions` (`GET /extensions`: the public fields of the installed manifests);
   `create_project`, `delete_project` and `agent_api` run the extensions' credential providers and hooks
   (`ar_extensions` in the shared layer; see "Domain extensions").

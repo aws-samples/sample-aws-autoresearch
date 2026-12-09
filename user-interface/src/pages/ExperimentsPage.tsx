@@ -3,10 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Alert from '@cloudscape-design/components/alert';
 import Container from '@cloudscape-design/components/container';
+import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
+import Input from '@cloudscape-design/components/input';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
+import Modal from '@cloudscape-design/components/modal';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
 import { useProject } from '../components/ProjectLayout';
@@ -15,6 +19,7 @@ import {
   getWorkers,
   fmtMetric,
   fmtUsd,
+  updateProjectSettings,
   type Experiment,
   type WorkerInfo,
 } from '../services/api';
@@ -62,9 +67,33 @@ function fmtDuration(s?: number): string {
   return m > 0 ? `${m}m ${sec}s` : `${sec}s`;
 }
 
+const MAX_PATIENCE = 1000;
+const STEP_RE = /^(step-\d{8}-\d{6})/;
+
+// The researcher's patience counter (researcher spend.steps_since_last_keep): the leading run of steps,
+// newest first, in which no experiment was kept. A step is the step-YYYYMMDD-HHMMSS prefix of an experiment id.
+function stepsSinceLastKeep(experiments: Experiment[]): number {
+  const kept = new Map<string, boolean>();
+  for (const e of experiments) {
+    const m = STEP_RE.exec(e.experiment_id || '');
+    if (m) kept.set(m[1], (kept.get(m[1]) ?? false) || e.state === 'kept');
+  }
+  let n = 0;
+  for (const sid of [...kept.keys()].sort().reverse()) {
+    if (kept.get(sid)) break;
+    n += 1;
+  }
+  return n;
+}
+
 export default function ExperimentsPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const { project } = useProject();
+  const { project, refresh, role } = useProject();
+  const canWrite = role === 'owner' || role === 'admin';
+  const [editPatience, setEditPatience] = useState(false);
+  const [patienceInput, setPatienceInput] = useState('');
+  const [patienceSaving, setPatienceSaving] = useState(false);
+  const [patienceError, setPatienceError] = useState('');
   const navigate = useNavigate();
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [workers, setWorkers] = useState<WorkerInfo[]>([]);
@@ -86,6 +115,87 @@ export default function ExperimentsPage() {
     return () => clearInterval(id);
   }, [poll]);
 
+  const currentPatience = Number(project.patience ?? 10);
+  const newPatience = Number(patienceInput);
+  const patienceInvalid =
+    !/^\d+$/.test(patienceInput.trim()) || newPatience > MAX_PATIENCE
+      ? `A whole number of steps from 0 to ${MAX_PATIENCE} (0 disables it).`
+      : '';
+  const sinceKeep = stepsSinceLastKeep(experiments);
+  const stopsNow = !patienceInvalid && newPatience > 0 && sinceKeep >= newPatience && project.status === 'active';
+
+  const openPatienceEditor = () => {
+    setPatienceInput(String(currentPatience));
+    setPatienceError('');
+    setEditPatience(true);
+  };
+
+  const handleSavePatience = async () => {
+    if (!projectId || patienceInvalid) return;
+    setPatienceSaving(true);
+    setPatienceError('');
+    try {
+      await updateProjectSettings(projectId, { patience: newPatience });
+      setEditPatience(false);
+      await refresh();
+    } catch (err) {
+      setPatienceError(err instanceof Error ? err.message : 'Failed to update patience');
+    } finally {
+      setPatienceSaving(false);
+    }
+  };
+
+  const patienceModal = (
+    <Modal
+      visible={editPatience}
+      onDismiss={() => setEditPatience(false)}
+      header="Edit patience"
+      footer={
+        <Box float="right">
+          <SpaceBetween direction="horizontal" size="xs">
+            <Button variant="link" onClick={() => setEditPatience(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={patienceSaving}
+              disabled={!!patienceInvalid || newPatience === currentPatience}
+              onClick={handleSavePatience}
+            >
+              Save
+            </Button>
+          </SpaceBetween>
+        </Box>
+      }
+    >
+      <SpaceBetween size="m">
+        <Box color="text-body-secondary">
+          The research stops after this many consecutive steps with no new best (kept) solution; 0 disables
+          it. It takes effect at the researcher&apos;s next step, also while the project is running. Steps since
+          the last kept experiment: {sinceKeep}.
+        </Box>
+        <FormField
+          label="Patience (steps)"
+          errorText={patienceInput && patienceInvalid ? patienceInvalid : undefined}
+        >
+          <Input
+            type="number"
+            inputMode="numeric"
+            value={patienceInput}
+            onChange={({ detail }) => setPatienceInput(detail.value)}
+          />
+        </FormField>
+        {stopsNow && (
+          <Alert type="warning">
+            {sinceKeep} steps have already passed without a kept experiment, so the research will stop at its
+            next step (patience exhausted).
+          </Alert>
+        )}
+        {patienceError && <Alert type="error">{patienceError}</Alert>}
+      </SpaceBetween>
+    </Modal>
+  );
+
   const openExp = (id: string) => navigate(`/projects/${projectId}/experiments/${id}`);
 
   const running = experiments.filter((e) => e.state === 'running');
@@ -98,14 +208,28 @@ export default function ExperimentsPage() {
 
   return (
     <SpaceBetween size="l">
-      {/* 0. Experiment parameters — the run's stopping/pacing knobs (chosen at creation). */}
+      {patienceModal}
+      {/* 0. Experiment parameters — the run's stopping/pacing knobs (chosen at creation;
+            patience can be changed while it runs). */}
       <Container header={<Header variant="h2">Experiment parameters</Header>}>
         <KeyValuePairs
           columns={3}
           items={[
             {
               label: 'Patience',
-              value: project.patience != null && project.patience !== '' ? `${project.patience} steps` : '—',
+              value: (
+                <>
+                  {project.patience != null && project.patience !== '' ? `${project.patience} steps` : '—'}
+                  {canWrite && (
+                    <>
+                      {' '}
+                      <Button variant="inline-link" onClick={openPatienceEditor}>
+                        Edit
+                      </Button>
+                    </>
+                  )}
+                </>
+              ),
             },
             {
               label: 'Training Time Budget',

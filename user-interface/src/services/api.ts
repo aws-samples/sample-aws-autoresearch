@@ -405,6 +405,20 @@ export async function updateProjectBudget(
   );
 }
 
+// Owner or admin: change a project's run settings while it runs. Patience: consecutive steps without a kept
+// improvement before the research stops (0 disables it); the researcher reads it at its next step.
+export async function updateProjectSettings(
+  projectId: string,
+  settings: { patience: number }
+): Promise<{ project_id: string; patience: string; previous_patience?: string; unchanged?: boolean }> {
+  return json(
+    await authFetch(`/projects/${projectId}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    })
+  );
+}
+
 export async function startSession(projectId: string): Promise<{ status: string }> {
   return json(await authFetch(`/projects/${projectId}/start`, { method: 'POST' }));
 }
